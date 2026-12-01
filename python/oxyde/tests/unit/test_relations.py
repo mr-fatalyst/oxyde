@@ -981,3 +981,73 @@ class TestForeignKeyAssignment:
         )
         await article.save(update_fields=["writer"], client=stub)
         assert stub.calls[0]["values"] == {"writer_id": 7}
+
+    @pytest.mark.asyncio
+    async def test_save_update_preserves_loaded_relations(self, blog):
+        from oxyde.models.relations import set_loaded
+
+        Writer, Article = blog
+        writer = Writer.model_validate({"id": 7, "name": "Alice"})
+        article = Article.model_validate({"id": 1, "title": "old", "writer_id": 7})
+        set_loaded(article, "writer", writer)
+        set_loaded(writer, "articles", [article])
+
+        article_stub = StubExecuteClient(
+            [{"columns": ["id", "title", "writer_id"], "rows": [[1, "new", 7]]}]
+        )
+        article.title = "new"
+        await article.save(client=article_stub)
+        assert article.writer is writer
+
+        writer_stub = StubExecuteClient(
+            [{"columns": ["id", "name"], "rows": [[7, "Alice B."]]}]
+        )
+        writer.name = "Alice B."
+        await writer.save(client=writer_stub)
+        assert writer.articles == [article]
+
+    @pytest.mark.asyncio
+    async def test_save_update_drops_stale_foreign_key(self, blog):
+        Writer, Article = blog
+        article = Article.model_validate({"id": 1, "title": "old", "writer_id": 5})
+        article.writer = Writer(id=7)
+
+        stub = StubExecuteClient(
+            [{"columns": ["id", "title", "writer_id"], "rows": [[1, "new", 5]]}]
+        )
+        article.title = "new"
+        await article.save(update_fields=["title"], client=stub)
+        assert article.writer_id == 5
+        with pytest.raises(RelationNotLoadedError):
+            article.writer
+
+    @pytest.mark.asyncio
+    async def test_save_and_create_preserve_assigned_foreign_key(self, blog):
+        Writer, Article = blog
+        writer = Writer(id=7, name="Alice")
+
+        save_stub = StubExecuteClient(
+            [{"columns": ["id", "title", "writer_id"], "rows": [[1, "t", 7]]}]
+        )
+        article = Article(title="t", writer=writer)
+        await article.save(client=save_stub)
+        assert article.id == 1
+        assert article.writer is writer
+
+        create_stub = StubExecuteClient(
+            [{"columns": ["id", "title", "writer_id"], "rows": [[2, "t2", 7]]}]
+        )
+        created = await Article.objects.create(
+            title="t2", writer=writer, client=create_stub
+        )
+        assert created.id == 2
+        assert created.writer is writer
+
+    @pytest.mark.asyncio
+    async def test_create_inserted_ids_keeps_reverse_relation_unloaded(self, blog):
+        Writer, _ = blog
+        stub = StubExecuteClient([{"affected": 1, "inserted_ids": [7]}])
+        writer = await Writer.objects.create(name="Alice", client=stub)
+        assert writer.id == 7
+        with pytest.raises(RelationNotLoadedError):
+            writer.articles

@@ -808,12 +808,13 @@ class Model(BaseModel, metaclass=OxydeModelMeta):
             if not rows:
                 cls_name = self.__class__.__name__
                 raise NotFoundError(f"{cls_name} with {pk_field}={pk_value} not found")
-            self.__dict__.update(rows[0].__dict__)
+            self._apply_columns(rows[0])
         else:
             created = await manager.create(
                 instance=self, client=client, using=using, _skip_hooks=True
             )
-            self.__dict__.update(created.__dict__)
+            if created is not self:
+                self._apply_columns(created)
             if pk_field:
                 self.model_fields_set.add(pk_field)
 
@@ -850,6 +851,19 @@ class Model(BaseModel, metaclass=OxydeModelMeta):
         await self.post_delete()
 
         return affected
+
+    def _apply_columns(self, source: Model) -> None:
+        """Copy column values from ``source`` without overwriting loaded relations.
+
+        Assigning a foreign key column drops a loaded object that no longer
+        matches it.
+        """
+        metadata = type(self)._db_meta.field_metadata
+        for field_name in type(self).model_fields:
+            meta = metadata.get(field_name)
+            if meta is not None and not is_column_field(meta):
+                continue
+            setattr(self, field_name, getattr(source, field_name))
 
     async def refresh(
         self,
@@ -893,11 +907,7 @@ class Model(BaseModel, metaclass=OxydeModelMeta):
         # Update the columns from the refreshed instance. Relations are not
         # reloaded: assigning a foreign key column drops a loaded object that
         # no longer matches it.
-        for field_name in type(self).model_fields:
-            meta = type(self)._db_meta.field_metadata.get(field_name)
-            if meta is not None and not is_column_field(meta):
-                continue
-            setattr(self, field_name, getattr(refreshed, field_name))
+        self._apply_columns(refreshed)
 
         return self
 

@@ -26,6 +26,7 @@ from oxyde.exceptions import ManagerError
 from oxyde.models.relations import prepare_fk_columns
 from oxyde.models.serializers import (
     _dump_insert_data,
+    _get_virtual_fields,
     _normalize_instance,
 )
 from oxyde.models.utils import _unpack_annotated, _unwrap_optional
@@ -455,13 +456,18 @@ class MutationMixin(Generic[TModel]):
             columns = result.get("columns", [])
             row = result["rows"][0]
             row_dict = {rmap.get(col, col): value for col, value in zip(columns, row)}
-            instance = self.model_class.model_validate(row_dict)
+            validated = self.model_class.model_validate(row_dict)
+            instance._apply_columns(validated)
         elif "inserted_ids" in result and result["inserted_ids"]:
             pk_field = self._primary_key_field()
             if pk_field:
-                row_dict = instance.model_dump()
+                excluded = _get_virtual_fields(self.model_class) | set(
+                    self.model_class.model_computed_fields.keys()
+                )
+                row_dict = instance.model_dump(exclude=excluded)
                 row_dict[pk_field] = result["inserted_ids"][0]
-                instance = self.model_class.model_validate(row_dict)
+                validated = self.model_class.model_validate(row_dict)
+                instance._apply_columns(validated)
 
         _mark_pk_written(instance, self._primary_key_field())
 
