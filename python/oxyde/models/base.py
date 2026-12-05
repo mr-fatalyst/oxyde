@@ -810,11 +810,9 @@ class Model(BaseModel, metaclass=OxydeModelMeta):
                 raise NotFoundError(f"{cls_name} with {pk_field}={pk_value} not found")
             self._apply_columns(rows[0])
         else:
-            created = await manager.create(
+            await manager.create(
                 instance=self, client=client, using=using, _skip_hooks=True
             )
-            if created is not self:
-                self._apply_columns(created)
             if pk_field:
                 self.model_fields_set.add(pk_field)
 

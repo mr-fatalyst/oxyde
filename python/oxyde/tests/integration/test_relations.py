@@ -166,6 +166,60 @@ class TestRelationLoading:
             post.author
 
 
+class TestRelationsSurviveWrites:
+    """Writing an instance leaves its loaded relations in place."""
+
+    @pytest.mark.asyncio
+    async def test_save_keeps_a_joined_relation(self, db):
+        author = await create_author(db)
+        created = await create_post(db, author_id=author.id)
+
+        query = Post.objects.filter(id=created.id).join("author")
+        post = await query.get(using=db.name)
+        joined = post.author
+        post.title = "Renamed"
+        await post.save(using=db.name)
+        assert post.author is joined
+
+    @pytest.mark.asyncio
+    async def test_save_keeps_a_prefetched_relation(self, db):
+        created = await create_author(db)
+        post = await create_post(db, author_id=created.id)
+
+        query = Author.objects.filter(id=created.id).prefetch("posts")
+        author = await query.get(using=db.name)
+        author.name = "Renamed"
+        await author.save(using=db.name)
+        assert [p.id for p in author.posts] == [post.id]
+
+    @pytest.mark.asyncio
+    async def test_first_save_keeps_the_assigned_object(self, db):
+        author = await create_author(db)
+        post = Post(title="New", author=author)
+        await post.save(using=db.name)
+        assert post.id is not None
+        assert post.author is author
+
+    @pytest.mark.asyncio
+    async def test_create_keeps_the_given_object(self, db):
+        author = await create_author(db)
+        post = await Post.objects.create(title="New", author=author, using=db.name)
+        assert post.id is not None
+        assert post.author is author
+        # Relations nobody loaded stay unloaded.
+        with pytest.raises(RelationNotLoadedError):
+            author.posts
+        with pytest.raises(RelationNotLoadedError):
+            post.tags
+
+    @pytest.mark.asyncio
+    async def test_create_fills_the_passed_instance(self, db):
+        author = Author(name="Given", email="given@test.com")
+        created = await Author.objects.create(instance=author, using=db.name)
+        assert created is author
+        assert author.id is not None
+
+
 class TestForeignKeyWrites:
     """The related object and its key column are written as one."""
 

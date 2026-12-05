@@ -25,6 +25,7 @@ from oxyde.migrations import (
     rollback_migrations,
 )
 from oxyde.migrations.utils import detect_dialect
+from oxyde.models.decorators import Check
 from oxyde.models.registry import clear_registry, register_table
 from oxyde.queries.raw import execute_raw
 from oxyde.tests.integration.conftest import _get_url
@@ -424,3 +425,87 @@ class TestUpgradeDowngradeSymmetryE2E:
         )
         assert not await _column_exists(database.name, tbl, "nickname", dialect)
         assert await _column_exists(database.name, tbl, "email", dialect)
+
+
+class TestSqliteAlterColumnRebuildE2E:
+    """SQLite alters a column by rebuilding the table; the rebuilt table must
+    be the table as the migration left it, constraints included."""
+
+    @pytest_asyncio.fixture
+    async def sqlite_db(self, tmp_path):
+        database = AsyncDatabase(
+            f"sqlite://{tmp_path / 'rebuild.db'}",
+            name=f"rebuild_{uuid.uuid4().hex[:8]}",
+            overwrite=True,
+        )
+        await database.connect()
+        clear_registry()
+        yield database
+        await disconnect_all()
+
+    @pytest.mark.asyncio
+    async def test_rebuild_keeps_constraints_and_new_columns(
+        self, sqlite_db, tmp_path
+    ):
+        migrations = tmp_path / "migrations"
+
+        class Author(Model):
+            id: int | None = Field(default=None, db_pk=True)
+            name: str = Field(max_length=100)
+
+            class Meta:
+                is_table = True
+                table_name = "authors"
+
+        class BookV1(Model):
+            id: int | None = Field(default=None, db_pk=True)
+            title: str | None = Field(default=None, db_nullable=True)
+            pages: int = Field(default=1)
+            author: Author | None = Field(default=None, db_on_delete="CASCADE")
+
+            class Meta:
+                is_table = True
+                table_name = "books"
+                constraints = [Check("pages > 0", name="pages_positive")]
+
+        # One migration that both adds a column and alters another.
+        class BookV2(Model):
+            id: int | None = Field(default=None, db_pk=True)
+            title: str = Field(default="", max_length=50)
+            pages: int = Field(default=1)
+            stock: int = Field(default=5)
+            author: Author | None = Field(default=None, db_on_delete="CASCADE")
+
+            class Meta:
+                is_table = True
+                table_name = "books"
+                constraints = [Check("pages > 0", name="pages_positive")]
+
+        _write_migration(migrations, [], [Author, BookV1], "sqlite", "initial")
+        _write_migration(
+            migrations, [Author, BookV1], [Author, BookV2], "sqlite", "alter"
+        )
+        await apply_migrations(migrations_dir=str(migrations), db_alias=sqlite_db.name)
+
+        name = sqlite_db.name
+        assert await _column_exists(name, "books", "stock", "sqlite")
+
+        foreign_keys = await execute_raw(
+            "SELECT * FROM pragma_foreign_key_list('books')", using=name
+        )
+        assert [(fk["table"], fk["from"], fk["on_delete"]) for fk in foreign_keys] == [
+            ("authors", "author_id", "CASCADE")
+        ]
+
+        await execute_raw(
+            "INSERT INTO authors (id, name) VALUES (1, 'Ann')", using=name
+        )
+        await execute_raw(
+            "INSERT INTO books (title, pages, author_id) VALUES ('ok', 10, 1)",
+            using=name,
+        )
+        with pytest.raises(Exception, match="(?i)check"):
+            await execute_raw(
+                "INSERT INTO books (title, pages, author_id) VALUES ('bad', 0, 1)",
+                using=name,
+            )
