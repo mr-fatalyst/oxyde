@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import copy
 import json
 from typing import TYPE_CHECKING, Any
 
@@ -56,7 +57,9 @@ class MigrationContext:
         self._db_alias = db_alias
         self._dialect = dialect or "sqlite"
         self._db_conn = db_conn
-        self._schema_state = schema_state
+        # Own copy, kept up to date as operations run, so an alter_column
+        # sees columns added or dropped earlier in the same migration.
+        self._schema_state = copy.deepcopy(schema_state)
         self._operations: list[dict[str, Any]] = []
         self._raw_sql_seen = False
         self._sql_statements: list[str] = []
@@ -278,6 +281,8 @@ class MigrationContext:
         old_field = None
         table_fields = None
         table_indexes: list[dict[str, Any]] = []
+        table_foreign_keys: list[dict[str, Any]] = []
+        table_checks: list[dict[str, Any]] = []
 
         if self._schema_state:
             table_schema = self._schema_state.tables.get(table)
@@ -289,6 +294,8 @@ class MigrationContext:
                         break
                 table_fields = table_schema["fields"]
                 table_indexes = table_schema.get("indexes", [])
+                table_foreign_keys = table_schema.get("foreign_keys", [])
+                table_checks = table_schema.get("checks", [])
 
         if old_field is None:
             # Fallback: create minimal field definition
@@ -342,8 +349,19 @@ class MigrationContext:
         if self._dialect == "sqlite" and table_fields:
             op["table_fields"] = table_fields
             op["table_indexes"] = table_indexes
+            op["table_foreign_keys"] = table_foreign_keys
+            op["table_checks"] = table_checks
 
         self._execute_operation(op)
+        if self._schema_state:
+            self._schema_state.apply_operation(
+                {
+                    "type": "alter_column",
+                    "table": table,
+                    "column": field_name,
+                    "changes": changes,
+                }
+            )
 
     # ========================================================================
     # Index operations
@@ -522,6 +540,10 @@ class MigrationContext:
         # Normalize legacy field dicts (python_type form) — Rust requires
         # column_type. Single legacy funnel for the execute path.
         from oxyde.migrations.utils import normalize_op_fields
+
+        # alter_column updates the schema state itself (its op has another shape)
+        if self._schema_state and op["type"] != "alter_column":
+            self._schema_state.apply_operation(op)
 
         op = normalize_op_fields(op)
 

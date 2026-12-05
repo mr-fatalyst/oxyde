@@ -626,6 +626,43 @@ class TestMigrationTransactionMode:
         assert ctx._should_use_transaction() is True
 
 
+class TestSqliteAlterColumnRebuild:
+    def test_rebuild_keeps_foreign_keys_and_earlier_columns(self):
+        state = SchemaState()
+        state.apply_operation(
+            {
+                "type": "create_table",
+                "table": {
+                    "name": "book",
+                    "fields": [
+                        _field("id", python_type="int", primary_key=True),
+                        _field("title"),
+                        _field("author_id", python_type="int", nullable=True),
+                    ],
+                    "indexes": [],
+                    "foreign_keys": [
+                        {
+                            "name": "fk_book_author_id",
+                            "columns": ["author_id"],
+                            "ref_table": "author",
+                            "ref_columns": ["id"],
+                            "on_delete": "CASCADE",
+                            "on_update": None,
+                        }
+                    ],
+                    "checks": [],
+                },
+            }
+        )
+        ctx = MigrationContext(mode="execute", dialect="sqlite", schema_state=state)
+        ctx.add_column("book", _field("stock", python_type="int", default="5"))
+        ctx.alter_column("book", "title", max_length=50)
+
+        create = next(s for s in ctx._sql_statements if s.startswith("CREATE TABLE"))
+        assert '"stock"' in create
+        assert "FOREIGN KEY" in create
+
+
 ALL_DIALECTS = ["postgres", "mysql", "sqlite"]
 NON_SQLITE = ["postgres", "mysql"]
 PARTIAL_INDEX_DIALECTS = ["postgres", "sqlite"]
@@ -727,7 +764,10 @@ class TestOpMatrix:
             },
         )
         sqls = _render(ctx, dialect)
-        assert any("CREATE" in s.upper() and "INDEX" in s.upper() and "idx_users_email" in s for s in sqls)
+        assert any(
+            "CREATE" in s.upper() and "INDEX" in s.upper() and "idx_users_email" in s
+            for s in sqls
+        )
 
     @pytest.mark.parametrize("dialect", PARTIAL_INDEX_DIALECTS)
     def test_create_partial_index(self, dialect):
@@ -835,7 +875,9 @@ def _base_snapshot() -> dict:
             "users": {
                 "name": "users",
                 "fields": [
-                    _field("id", python_type="int", primary_key=True, auto_increment=True),
+                    _field(
+                        "id", python_type="int", primary_key=True, auto_increment=True
+                    ),
                     _field("email", unique=True),
                 ],
                 "indexes": [],
