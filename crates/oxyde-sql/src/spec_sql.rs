@@ -117,8 +117,7 @@ fn canonical_type(spec: &ColumnTypeSpec, dialect: Dialect, is_pk: bool) -> Strin
             D::Sqlite => "TEXT".to_string(),
         },
         S::Decimal { precision, scale } => match dialect {
-            D::Sqlite => "TEXT".to_string(),
-            D::Postgres => match precision {
+            D::Postgres | D::Sqlite => match precision {
                 Some(p) => format!("NUMERIC({},{})", p, scale.unwrap_or(0)),
                 None => "NUMERIC".to_string(),
             },
@@ -195,14 +194,14 @@ mod tests {
                     precision: None,
                     scale: None,
                 },
-                ["NUMERIC", "DECIMAL", "TEXT"],
+                ["NUMERIC", "DECIMAL", "NUMERIC"],
             ),
             (
                 S::Decimal {
                     precision: Some(10),
                     scale: Some(2),
                 },
-                ["NUMERIC(10,2)", "DECIMAL(10,2)", "TEXT"],
+                ["NUMERIC(10,2)", "DECIMAL(10,2)", "NUMERIC(10,2)"],
             ),
             (S::Json, ["JSONB", "JSON", "TEXT"]),
             (S::JsonBinary, ["JSONB", "JSON", "TEXT"]),

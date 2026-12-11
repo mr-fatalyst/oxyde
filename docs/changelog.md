@@ -37,6 +37,7 @@ The minimum Pydantic version is now 2.10 (released November 2024).
 
 - **`save()` and `create()` keep loaded relations** — both reset relation fields to their defaults, so a joined `post.author` or a prefetched `author.posts` was gone after the write.
 - **SQLite: altering a column keeps the table's constraints** — a migration that changed a column (length, nullability, default) rebuilt the table without its foreign keys and CHECK constraints, and without columns added earlier in the same migration.
+- **SQLite: `Decimal` compares and sorts as a number** — `Decimal` columns were `TEXT`, so filters, `order_by()` and `min()` / `max()` compared the digits as text (`Decimal("5.10")` sorted after `Decimal("120.00")`). New `Decimal` columns are `NUMERIC(p,s)`, values are bound as numbers, and they are read back with the field's decimal places. SQLite keeps about 15 significant digits in a `NUMERIC` column. Existing `TEXT` columns are not altered; recreate them as `NUMERIC` to get numeric comparisons.
 
 - **`sum()` / `avg()` / `min()` / `max()` with a filter on a related model** — `Post.objects.filter(author__name="x").sum("views")` raised `ValueError: int is not allowed for map key`, like `values()` did before 0.9.0.
 

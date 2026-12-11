@@ -242,6 +242,8 @@ class TestDecimalRoundTrip:
 
     @pytest.mark.asyncio
     async def test_high_precision(self, db):
+        if detect_dialect(db.url) == "sqlite":
+            pytest.skip("SQLite NUMERIC keeps about 15 significant digits")
         d = Decimal("123456789.123456789")
         obj = await AllTypes.objects.create(decimal_val=d, using=db.name)
         fetched = await AllTypes.objects.get(id=obj.id, using=db.name)
@@ -256,6 +258,40 @@ class TestDecimalRoundTrip:
         assert fetched.decimal_val == Decimal("100")
         count = await AllTypes.objects.filter(decimal_val=d).count(using=db.name)
         assert count == 1
+
+
+class TestDecimalOrdering:
+    """Decimal compares and sorts as a number, also on SQLite."""
+
+    @pytest_asyncio.fixture
+    async def prices(self, db):
+        for d in ["19.99", "5.10", "120.00"]:
+            await AllTypes.objects.create(decimal_val=Decimal(d), using=db.name)
+
+    @pytest.mark.asyncio
+    async def test_filter_gt(self, db, prices):
+        rows = await AllTypes.objects.filter(decimal_val__gt=Decimal("9.5")).all(
+            using=db.name
+        )
+        assert sorted(r.decimal_val for r in rows) == [
+            Decimal("19.99"),
+            Decimal("120.00"),
+        ]
+
+    @pytest.mark.asyncio
+    async def test_order_by(self, db, prices):
+        rows = await AllTypes.objects.order_by("decimal_val").all(using=db.name)
+        assert [r.decimal_val for r in rows] == [
+            Decimal("5.10"),
+            Decimal("19.99"),
+            Decimal("120.00"),
+        ]
+        assert str(rows[0].decimal_val) == "5.1000000000"
+
+    @pytest.mark.asyncio
+    async def test_max(self, db, prices):
+        top = await AllTypes.objects.max("decimal_val", using=db.name)
+        assert top == Decimal("120.00")
 
 
 class TestDecimalFArithmetic:
