@@ -7,8 +7,7 @@ use sea_query::Value;
 
 use super::common::{array_values_to_json, cast_u64_to_i64, unsupported_param};
 
-// Note: SQLite stores UUID, JSON, Decimal as TEXT
-// rust_decimal and uuid crates are not needed here since we serialize to string
+// Note: SQLite stores UUID and JSON as TEXT
 
 pub type SqliteQuery<'q> = sqlx::query::Query<'q, sqlx::Sqlite, sqlx::sqlite::SqliteArguments<'q>>;
 
@@ -64,9 +63,12 @@ pub fn bind_sqlite_value<'q>(query: SqliteQuery<'q>, value: &'q Value) -> Result
         // JSON (stored as TEXT in SQLite)
         Value::Json(Some(j)) => query.bind(j.to_string()),
         Value::Json(None) => query.bind(Option::<String>::None),
-        // Decimal (stored as TEXT in SQLite for precision)
-        Value::Decimal(Some(d)) => query.bind(d.to_string()),
-        Value::Decimal(None) => query.bind(Option::<String>::None),
+        // Decimal (NUMERIC column; bound as a number so it also compares as one
+        // against aggregates such as MAX, which have no column affinity)
+        Value::Decimal(Some(d)) => {
+            query.bind(rust_decimal::prelude::ToPrimitive::to_f64(d.as_ref()))
+        }
+        Value::Decimal(None) => query.bind(Option::<f64>::None),
         // Arrays (stored as JSON TEXT in SQLite)
         Value::Array(_, Some(vals)) => query.bind(array_values_to_json(vals).to_string()),
         Value::Array(_, None) => query.bind(Option::<String>::None),

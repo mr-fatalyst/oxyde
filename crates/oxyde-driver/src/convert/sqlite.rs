@@ -32,7 +32,27 @@ impl CellEncoder for SqliteEncoder {
                 }
                 true
             }
-            // datetime, date, time, decimal, uuid — stored as TEXT in SQLite
+            // NUMERIC column: SQLite returns an INTEGER or REAL. Tables created
+            // before Decimal was NUMERIC still hold TEXT.
+            ColumnTypeSpec::Decimal { scale, .. } => {
+                if let Ok(Some(v)) = row.try_get::<Option<i64>, _>(idx) {
+                    match scale {
+                        Some(s) if *s > 0 => {
+                            write_str(buf, &format!("{v}.{}", "0".repeat(*s as usize)));
+                        }
+                        _ => write_str(buf, &v.to_string()),
+                    }
+                } else if let Ok(Some(v)) = row.try_get::<Option<f64>, _>(idx) {
+                    match scale {
+                        Some(s) => write_str(buf, &format!("{v:.*}", *s as usize)),
+                        None => write_str(buf, &v.to_string()),
+                    }
+                } else {
+                    fallback_str(buf, row, idx);
+                }
+                true
+            }
+            // datetime, date, time, uuid — stored as TEXT in SQLite
             ColumnTypeSpec::Text
             | ColumnTypeSpec::String { .. }
             | ColumnTypeSpec::Enum { .. }
@@ -40,7 +60,6 @@ impl CellEncoder for SqliteEncoder {
             | ColumnTypeSpec::DateTimeUtc
             | ColumnTypeSpec::Date
             | ColumnTypeSpec::Time
-            | ColumnTypeSpec::Decimal { .. }
             | ColumnTypeSpec::Uuid => {
                 match row.try_get::<Option<String>, _>(idx) {
                     Ok(Some(v)) => write_str(buf, &v),
